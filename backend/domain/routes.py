@@ -1,8 +1,22 @@
 """Expose bench calibration, observations and teardown APIs."""
 from fastapi import APIRouter
 
-from domain import fixture_routes, inspection_routes, reference_routes, run_routes
+from domain import (
+    fixture_routes,
+    inspection_routes,
+    reference_routes,
+    run_routes,
+    sample_teardown_routes,
+    sampling_routes,
+)
 
 router = APIRouter()
-for module in (fixture_routes, reference_routes, run_routes, inspection_routes):
+for module in (
+    fixture_routes,
+    reference_routes,
+    run_routes,
+    inspection_routes,
+    sampling_routes,
+    sample_teardown_routes,
+):
     router.include_router(module.router)

@@ -33,4 +33,5 @@ def run_detail(code: str, _actor=Depends(allow())):
     with transaction() as conn:
         observed = run_record(conn, code)
         finding = conn.execute("SELECT * FROM torque_findings WHERE run_code=%s", (code,)).fetchone()
-        return {"measurement": observed, "novelty": finding}
+        sample = conn.execute("SELECT * FROM sample_teardowns WHERE run_code=%s", (code,)).fetchone()
+        return {"measurement": observed, "novelty": finding, "sample_teardown": sample}

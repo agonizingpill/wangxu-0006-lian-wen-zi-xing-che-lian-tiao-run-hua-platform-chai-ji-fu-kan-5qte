@@ -39,6 +39,9 @@ curl -fsS http://127.0.0.1:18425/auth/login \
 5. 09:30，同批另一张观测稳态达到 1.2 N·m、波动为 0.42 N·m，模型将其转拆机复勘。南间 `BENCH-T7` 仍缺冻结标样，不能引用北间参考谱自行评分。
 6. 09:55，操作员记下左侧划线和 130 μm 轴承游隙，档案将量测原因归入轴承游隙。
 7. 10:10，班长核对后封进 `SEAL-521`，向检修交付批号、作业结果和拆机见证。换上新版夹具后，旧跑次仍显示当时版次。
+8. 10:30，班长锁定润滑批 `OIL-521` 的送测名单。锁名单后提交的跑次不在本轮，自动归入下一次抽检；名单里仍在 `queued` 或判分失败的跑次按原跑次重新入队评分，不更换样本。
+9. 名单内跑次全部判完后，班长发起抽签：系统只从模型判正常（`routine`）的跑次里等概率抽三条，不足三条全抽；没有正常跑次则记为无样本。两人同时提交也只出一张抽签单，重复抽签返回同一张单。
+10. 操作员对抽中的跑次逐条留抽样拆机记录并判定有无缺陷。原判和 `torque_findings` 保留不动，抽中跑次以 `sampled` 阶段叠加抽样结论；全部样本拆完判明后才出结果，轮次记录样本缺陷占比。
 
 | 业务模块 | HTTP 接口 |
 |---|---|
@@ -46,18 +49,30 @@ curl -fsS http://127.0.0.1:18425/auth/login \
 | 参考谱 | `GET/POST /benches/{code}/revisions/{revision}/references`、`POST /benches/{code}/revisions/{revision}/freeze` |
 | 空转力矩 | `GET/POST /runs`、`GET /runs/{code}`、`GET /jobs/{job_id}` |
 | 复勘登记 | `POST /runs/{code}/teardown`、`POST /runs/{code}/seal`、`GET /runs/{code}/case` |
+| 润滑批抽样 | `POST /sampling/rounds/lock`、`POST /sampling/rounds/draw`、`GET /sampling/rounds/{lubricant_batch}`、`GET /sampling/rounds`、`POST /runs/{code}/sample-teardown` |
+
+## 抽样复勘规则
+
+抽样复勘只拆模型判正常的跑次，用来发现漏判；模型判异常的跑次仍走原拆机封存链，两条链互不干扰。
+
+- **锁名单**：`POST /sampling/rounds/lock` 由管理员（班长）按润滑批执行，锁定时刻该批全部送测跑次写入名单。同一批次同时只允许一个进行中的轮次（`locked`/`drawing`），重复锁定幂等返回同一轮次；锁名单之后新提交的跑次不会进入本轮。
+- **失败重试**：锁名单时，名单内仍是 `queued` 且评分作业已失败的跑次按原 `run_code` 重新入队（新建 `grade_torque_profile` 作业并更新 `job_id`），不替换样本；仍在排队的作业不重复入队。
+- **抽签门槛**：`POST /sampling/rounds/draw` 仅在名单内没有 `queued` 跑次时执行，否则返回 409 并列出待判跑次。抽签使用 `random.sample` 对 `routine` 跑次等概率无放回抽取，数量为 `min(3, 正常跑次数)`；并发抽签借助批次级咨询锁和唯一部分索引只产生一张抽签单。
+- **无样本**：名单内没有任何 `routine` 跑次时，轮次直接记为 `empty`，缺陷占比为空，该批之后可再开新一轮。
+- **样本拆机**：`POST /runs/{code}/sample-teardown` 只接受本轮抽中（`sampled`）的跑次，缺陷判定复用复勘原因分组：`source_unconfirmed` 视为无缺陷，其余原因均为缺陷。所有样本拆完才把轮次置为 `completed` 并写入 `defective_count` 与样本缺陷占比。
+- **原判保留**：抽样不修改 `torque_findings` 和原异常链状态；`sampled` 是叠加在跑次上的审计阶段，跑次详情同时返回原判定与抽样拆机结论。
 
 ## 模型与状态
 
 同版次的冻结参考谱按记录号排序。特征向量使用张紧力、稳态力矩、相对稳态的启动力矩增加量和波动除以稳态力矩。用样本中位数和四分位距做稳健缩放，再拟合 RBF 核的一类 SVM，参数 `nu=0.1`、`gamma=scale`。边界距离小于零转人工拆机；距离和参考谱 SHA-256 与原跑次关联。不同润滑批次的真实分布需要单独校准，启动数据为固定种子 60213 生成的 48 条模拟正常样本及一台等待校准的台架。
 
-跑次阶段 `Phase` 为 `queued`、`routine`、`tear_down`、`reviewed`、`sealed`。复勘原因 `Cause` 依轴承游隙、滚道干涩、划痕或来源未证实分组。枚举在 `backend/domain/bench_policy.py` 定义，在 `backend/migrations/030_torque_runs.sql` 和 `040_teardown_records.sql` 约束。操作者必须先交拆机记录，班长才能使用不同账号封存。
+跑次阶段 `Phase` 为 `queued`、`routine`、`tear_down`、`reviewed`、`sealed`、`sampled`。复勘原因 `Cause` 依轴承游隙、滚道干涩、划痕或来源未证实分组。枚举在 `backend/domain/bench_policy.py` 定义，在 `backend/migrations/030_torque_runs.sql` 和 `040_teardown_records.sql` 约束；`sampled` 阶段与抽样轮次表由 `050_sample_audit.sql` 增补。操作者必须先交拆机记录，班长才能使用不同账号封存。
 
 ## 工程布局
 
 | 路径 | 内容 |
 |---|---|
-| `backend/domain/` | 夹具、参考谱、力矩运行、模型、拆机档案 |
+| `backend/domain/` | 夹具、参考谱、力矩运行、模型、拆机档案、润滑批抽样复勘（`sampling_audit.py`） |
 | `backend/migrations/` | PostgreSQL 迁移及关联约束 |
 | `backend/core/` | JWT、审计、请求标识、异常处理、任务队列与健康检查 |
 | `backend/scripts/seed_demo.py` | 可重放种子、数据内容指纹 |

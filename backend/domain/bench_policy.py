@@ -12,6 +12,7 @@ MIN_TRACES = 24
 MIN_REFERENCE_BATCHES = 2
 RPM_FRACTION = 0.10
 BEARING_PLAY_UM = 80.0
+SAMPLE_DRAW_SIZE = 3
 
 
 class Phase(StrEnum):
@@ -20,6 +21,7 @@ class Phase(StrEnum):
     TEAR_DOWN = "tear_down"
     REVIEWED = "reviewed"
     SEALED = "sealed"
+    SAMPLED = "sampled"
 
 
 class Cause(StrEnum):
